@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  stylua:
+    name: stylua
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: JohnnyMorganz/stylua-action@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          version: latest
+          args: --check lua/
+
+  test:
+    name: tests
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        neovim: [stable, nightly]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Neovim
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.neovim }}
+
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+
+      - name: Run tests
+        run: make test
+
+  luals:
+    name: lua-language-server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install lua-language-server
+        run: |
+          mkdir -p "$HOME/.local/bin" "$HOME/luals"
+          curl -sSL "https://github.com/LuaLS/lua-language-server/releases/latest/download/lua-language-server-linux-x64.tar.gz" \
+            | tar -xz -C "$HOME/luals"
+          ln -sf "$HOME/luals/bin/lua-language-server" "$HOME/.local/bin/lua-language-server"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Neovim (for runtime headers)
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: stable
+
+      - name: Run diagnostics
+        run: |
+          lua-language-server --check lua/ \
+            --configpath "$PWD/.luarc.json" \
+            --logpath /tmp/luals
+          if [ -f /tmp/luals/check.json ] && [ "$(cat /tmp/luals/check.json)" != "[]" ] && [ -n "$(cat /tmp/luals/check.json)" ]; then
+            echo "lua-language-server reported issues:"
+            cat /tmp/luals/check.json
+            exit 1
+          fi

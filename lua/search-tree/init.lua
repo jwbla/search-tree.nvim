@@ -1,29 +1,44 @@
+---@class search-tree
+---@field config search-tree.Config Read-only view of the active configuration. Set via `setup()`.
 local M = {}
 
 local config = require("search-tree.config")
+local log = require("search-tree.log")
 
--- Read-only proxy to config.options
+M.version = "1.0.0"
+
+-- Read-only proxy to config.options so callers can do `require("search-tree").config.window.width`.
 M.config = setmetatable({}, {
   __index = function(_, key)
     return config.options[key]
   end,
   __newindex = function()
-    error("use setup() to change configuration")
+    error("use search-tree.setup() to change configuration")
   end,
 })
 
--- Setup function
+-- Keymap registered by the previous setup() call, so re-running setup with a
+-- different (or no) keymap doesn't leak the old binding.
+local registered_keymap = nil
+
+---Initialize the plugin. Safe to call multiple times — each call re-merges
+---the user options onto fresh defaults.
+---@param opts? table  User overrides; see `search-tree.Config`.
 function M.setup(opts)
   config.setup(opts)
 
-  -- Setup keybinding (only if user explicitly sets one)
+  if registered_keymap and registered_keymap ~= config.options.keymap then
+    pcall(vim.keymap.del, "n", registered_keymap)
+    registered_keymap = nil
+  end
+
   if config.options.keymap then
     vim.keymap.set("n", config.options.keymap, function()
       M.search()
     end, { desc = "Search Tree" })
+    registered_keymap = config.options.keymap
   end
 
-  -- Create command
   vim.api.nvim_create_user_command("SearchTree", function(cmd_opts)
     local term = cmd_opts.args
     if term == "" then
@@ -32,54 +47,22 @@ function M.setup(opts)
       M.search(term)
     end
   end, { nargs = "?", desc = "Search and display results in tree view" })
+
+  log.debug("setup complete; debug mode active")
 end
 
--- Main search function
+---Open the search UI. With a term, the search runs immediately; without one,
+---the input prompt opens (and searches live as you type in float mode).
+---@param term? string
 function M.search(term)
   local ui = require("search-tree.ui")
 
-  -- No term provided: open the input UI
-  if not term then
+  if not term or term == "" then
     ui.open_input(config.options)
     return
   end
 
-  if term == "" then
-    return
-  end
-
-  local search = require("search-tree.search")
-  local tree = require("search-tree.tree")
-
-  -- Direct search with provided term
-  search.search_async(term, config.options.ripgrep or {}, function(results, err)
-    if err then
-      vim.notify("Search error: " .. err, vim.log.levels.ERROR)
-      return
-    end
-
-    if not results or #results == 0 then
-      vim.notify("No matches found for: " .. term, vim.log.levels.INFO)
-      return
-    end
-
-    local tree_structure = tree.build_tree(results)
-    local sorted_tree = tree.sort_tree(tree_structure)
-
-    local has_content = false
-    if sorted_tree.sorted_dirs and #sorted_tree.sorted_dirs > 0 then
-      has_content = true
-    elseif sorted_tree.sorted_files and #sorted_tree.sorted_files > 0 then
-      has_content = true
-    end
-
-    if not has_content then
-      vim.notify("No matches found for: " .. term, vim.log.levels.INFO)
-      return
-    end
-
-    ui.show_tree(sorted_tree, term, config.options)
-  end)
+  ui.open_search(config.options, term)
 end
 
 return M

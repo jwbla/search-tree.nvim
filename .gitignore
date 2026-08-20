@@ -4,3 +4,20 @@
 .DS_Store
 *.log
 
+# Generated helptags
+doc/tags
+
+# Lua language server cache
+.luarc.json.local
+.luals.log
+
+# Plenary test artifacts
+tests/.deps/
+
+# Local editor / OS junk
+.idea/
+.vscode/
+.nvim.lua
+
+# Local Claude Code worktrees
+.claude/worktrees/

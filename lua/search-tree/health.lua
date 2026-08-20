@@ -60,6 +60,20 @@ function M.check()
     if cfg.keymaps then
       h.ok("Pane navigation: next=" .. cfg.keymaps.next_pane .. " prev=" .. cfg.keymaps.prev_pane)
     end
+    if cfg.live then
+      if cfg.live.enabled then
+        h.ok(
+          string.format(
+            "Live search enabled (debounce %dms, min %d chars, cap %d results)",
+            cfg.live.debounce_ms,
+            cfg.live.min_chars,
+            cfg.live.max_results
+          )
+        )
+      else
+        h.info("Live search disabled (searches run on <CR>)")
+      end
+    end
   end
 end
 

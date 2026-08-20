@@ -1,12 +1,12 @@
 local M = {}
 
 local RAINBOW_LINKS = {
-  "Statement",   -- red-ish
-  "Type",        -- yellow/orange-ish
-  "String",      -- green-ish
-  "Function",    -- cyan/teal-ish
-  "Identifier",  -- blue-ish
-  "Special",     -- purple/mauve-ish
+  "Statement", -- red-ish
+  "Type", -- yellow/orange-ish
+  "String", -- green-ish
+  "Function", -- cyan/teal-ish
+  "Identifier", -- blue-ish
+  "Special", -- purple/mauve-ish
 }
 
 local function rainbow_hl(depth)
@@ -17,7 +17,16 @@ end
 -- indent_parts: list of {start_byte, end_byte, depth} for each │ in the indent
 -- tree_char_start/end: byte range of the ├─/└─ character
 -- prefix_end: end of the full tree prefix (used for flat mode)
-local function apply_tree_hl(highlights, line_num, prefix_end, indent_parts, tree_char_start, tree_char_end, depth, rainbow)
+local function apply_tree_hl(
+  highlights,
+  line_num,
+  prefix_end,
+  indent_parts,
+  tree_char_start,
+  tree_char_end,
+  depth,
+  rainbow
+)
   if rainbow then
     for _, part in ipairs(indent_parts) do
       table.insert(highlights, { rainbow_hl(part.depth), line_num, part.start_byte, part.end_byte })
@@ -28,20 +37,61 @@ local function apply_tree_hl(highlights, line_num, prefix_end, indent_parts, tre
   end
 end
 
--- Check if nvim-web-devicons is available
+-- nvim-web-devicons handle, resolved once on first use (get_icon runs per
+-- file line on every render, so don't pcall(require) in the hot loop)
+local devicons_checked = false
+local devicons = nil
+
 local function get_icon(filename)
-  local ok, devicons = pcall(require, "nvim-web-devicons")
-  if ok then
+  if not devicons_checked then
+    devicons_checked = true
+    local ok, mod = pcall(require, "nvim-web-devicons")
+    if ok then
+      devicons = mod
+    end
+  end
+  if devicons then
     local icon, hl = devicons.get_icon(filename, nil, { default = true })
     return icon or " ", hl or ""
   end
   return " ", ""
 end
 
+local MAX_MATCH_TEXT = 100
+
+-- Truncate for display without splitting a UTF-8 sequence mid-character.
+local function truncate_text(text)
+  if #text <= MAX_MATCH_TEXT then
+    return text
+  end
+  local cut = MAX_MATCH_TEXT - 3
+  -- back off while the next byte is a UTF-8 continuation byte
+  while cut > 0 do
+    local b = text:byte(cut + 1)
+    if not b or b < 0x80 or b >= 0xC0 then
+      break
+    end
+    cut = cut - 1
+  end
+  return text:sub(1, cut) .. "..."
+end
+
 local pipe_len = #"│"
 
 -- Recursively render a directory node
-local function render_node(node, expanded_dirs, expanded_files, indent_prefix, is_last, lines, highlights, line_map, depth, indent_parts, rainbow)
+local function render_node(
+  node,
+  expanded_dirs,
+  expanded_files,
+  indent_prefix,
+  is_last,
+  lines,
+  highlights,
+  line_map,
+  depth,
+  indent_parts,
+  rainbow
+)
   indent_prefix = indent_prefix or ""
   depth = depth or 0
   indent_parts = indent_parts or {}
@@ -88,7 +138,19 @@ local function render_node(node, expanded_dirs, expanded_files, indent_prefix, i
     for dir_idx, dir_entry in ipairs(node.sorted_dirs) do
       local dir_node = dir_entry.node
       local is_last_dir = dir_idx == #node.sorted_dirs and (not node.sorted_files or #node.sorted_files == 0)
-      render_node(dir_node, expanded_dirs, expanded_files, new_indent, is_last_dir, lines, highlights, line_map, depth + 1, new_indent_parts, rainbow)
+      render_node(
+        dir_node,
+        expanded_dirs,
+        expanded_files,
+        new_indent,
+        is_last_dir,
+        lines,
+        highlights,
+        line_map,
+        depth + 1,
+        new_indent_parts,
+        rainbow
+      )
     end
   end
 
@@ -155,20 +217,26 @@ local function render_node(node, expanded_dirs, expanded_files, indent_prefix, i
           local is_last_match = match_idx == #file_node.matches
           local match_tree = is_last_match and "└─" or "├─"
 
-          -- Truncate match text if too long
-          local match_text = match.text
-          if #match_text > 100 then
-            match_text = match_text:sub(1, 97) .. "..."
-          end
+          local match_text = truncate_text(match.text)
 
-          local match_line = string.format("%s%s %d:%d: %s", match_indent, match_tree, match.line, match.column, match_text)
+          local match_line =
+            string.format("%s%s %d:%d: %s", match_indent, match_tree, match.line, match.column, match_text)
           table.insert(lines, match_line)
 
           local match_tree_start = #match_indent
           local match_tree_end = match_tree_start + #match_tree
           local match_content_start = match_tree_end + 1
 
-          apply_tree_hl(highlights, #lines, match_content_start, match_indent_parts, match_tree_start, match_tree_end, match_depth, rainbow)
+          apply_tree_hl(
+            highlights,
+            #lines,
+            match_content_start,
+            match_indent_parts,
+            match_tree_start,
+            match_tree_end,
+            match_depth,
+            rainbow
+          )
           table.insert(highlights, { "SearchTreeMatch", #lines, match_content_start, -1 })
           table.insert(line_map, {
             type = "match",
@@ -198,7 +266,19 @@ function M.render_tree(root_node, expanded_files, expanded_dirs, config)
     -- Render each top-level directory
     for dir_idx, dir_entry in ipairs(root_node.sorted_dirs) do
       local is_last = dir_idx == #root_node.sorted_dirs and (not root_node.sorted_files or #root_node.sorted_files == 0)
-      render_node(dir_entry.node, expanded_dirs, expanded_files, "", is_last, lines, highlights, line_map, 0, {}, rainbow)
+      render_node(
+        dir_entry.node,
+        expanded_dirs,
+        expanded_files,
+        "",
+        is_last,
+        lines,
+        highlights,
+        line_map,
+        0,
+        {},
+        rainbow
+      )
     end
 
     -- Also render root-level files if any
@@ -242,18 +322,25 @@ function M.render_tree(root_node, expanded_files, expanded_dirs, config)
           for match_idx, match in ipairs(file_node.matches) do
             local is_last_match = match_idx == #file_node.matches
             local match_tree = is_last_match and "└─" or "├─"
-            local match_text = match.text
-            if #match_text > 100 then
-              match_text = match_text:sub(1, 97) .. "..."
-            end
-            local match_line = string.format("%s%s %d:%d: %s", file_connector, match_tree, match.line, match.column, match_text)
+            local match_text = truncate_text(match.text)
+            local match_line =
+              string.format("%s%s %d:%d: %s", file_connector, match_tree, match.line, match.column, match_text)
             table.insert(lines, match_line)
 
             local match_tree_start = #file_connector
             local match_tree_end = match_tree_start + #match_tree
             local match_content_start = match_tree_end + 1
 
-            apply_tree_hl(highlights, #lines, match_content_start, match_indent_parts, match_tree_start, match_tree_end, 1, rainbow)
+            apply_tree_hl(
+              highlights,
+              #lines,
+              match_content_start,
+              match_indent_parts,
+              match_tree_start,
+              match_tree_end,
+              1,
+              rainbow
+            )
             table.insert(highlights, { "SearchTreeMatch", #lines, match_content_start, -1 })
             table.insert(line_map, {
               type = "match",

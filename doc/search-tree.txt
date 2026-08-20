@@ -1,0 +1,178 @@
+*search-tree.txt*  Ripgrep search results in a hierarchical tree view
+
+Author:  jwbla
+License: MIT (see LICENSE)
+
+==============================================================================
+CONTENTS                                                *search-tree-contents*
+
+  1. Introduction ......................... |search-tree-introduction|
+  2. Requirements ......................... |search-tree-requirements|
+  3. Setup ................................ |search-tree-setup|
+  4. Commands ............................. |search-tree-commands|
+  5. Mappings ............................. |search-tree-mappings|
+  6. Live search .......................... |search-tree-live|
+  7. Configuration ........................ |search-tree-configuration|
+  8. Highlights ........................... |search-tree-highlights|
+  9. API .................................. |search-tree-api|
+ 10. Health ............................... |search-tree-health|
+
+==============================================================================
+1. INTRODUCTION                                     *search-tree-introduction*
+
+search-tree.nvim displays ripgrep search results in a tree grouped by
+directory and file, with match counts at each level — similar to VSCode's
+search sidebar. In float mode it shows a four-pane layout: results tree,
+live file preview, search input, and exclude/include glob filter bars.
+Searches stream in live as you type.
+
+==============================================================================
+2. REQUIREMENTS                                     *search-tree-requirements*
+
+- Neovim 0.7+ (0.10+ recommended)
+- ripgrep (`rg`) in your PATH
+- Optional: nvim-web-devicons for file icons
+
+==============================================================================
+3. SETUP                                                   *search-tree-setup*
+
+The `:SearchTree` command works out of the box. Call setup() to change
+configuration: >lua
+
+    require("search-tree").setup({
+      -- see |search-tree-configuration| for all options
+    })
+<
+==============================================================================
+4. COMMANDS                                             *search-tree-commands*
+
+:SearchTree [{term}]                                            *:SearchTree*
+    With {term}: search immediately and show the results tree.
+    Without: open the search UI. In float mode results appear live as you
+    type (see |search-tree-live|).
+
+==============================================================================
+5. MAPPINGS                                             *search-tree-mappings*
+
+In the results pane:
+
+  <CR>            Jump to match (or toggle a file/directory node)
+  o               Jump to match
+  <Space>         Toggle expansion of file or directory
+  l / <Right>     Expand node
+  h / <Left>      Collapse node; on a leaf or collapsed node, collapse
+                  the parent instead (bubble-up)
+  a               Toggle all directories expanded/collapsed
+  r               Re-run the current search
+  q / <Esc>       Close
+  <Tab>           Focus the search input
+  <S-Tab>         Focus the include bar
+
+In the search/exclude/include bars:
+
+  <CR>            Run the search
+  <Esc>           Close
+  <Tab>           Focus next pane (Search → Exclude → Include → Results)
+  <S-Tab>         Focus previous pane
+
+The Tab/S-Tab keys are configurable via `keymaps.next_pane` and
+`keymaps.prev_pane`.
+
+==============================================================================
+6. LIVE SEARCH                                              *search-tree-live*
+
+In float mode the search runs automatically while you type, streaming
+results into the tree as ripgrep finds them. Implementation guarantees:
+
+- Each keystroke is debounced (`live.debounce_ms`, default 120ms).
+- Starting a new search always kills the previous ripgrep process first;
+  closing the UI kills any in-flight process. No stray rg processes.
+- Matches are delivered in coalesced batches (at most one UI update per
+  ~80ms), never one event per match.
+- Results are capped at `live.max_results` (default 2000); when the cap is
+  hit the process is stopped early and the title shows `(N+, capped)`.
+- Queries shorter than `live.min_chars` (default 2) don't search.
+
+Set `live.enabled = false` to only search on <CR>. Split mode always
+searches on <CR>.
+
+==============================================================================
+7. CONFIGURATION                                   *search-tree-configuration*
+
+Defaults: >lua
+
+    require("search-tree").setup({
+      keymap = false,          -- e.g. "<leader>pt"; false = no global map
+      rainbow_tree = false,    -- color tree characters by depth
+      debug = false,           -- verbose logging via vim.notify
+      keymaps = {
+        next_pane = "<Tab>",
+        prev_pane = "<S-Tab>",
+      },
+      live = {
+        enabled = true,        -- search as you type (float mode)
+        debounce_ms = 120,
+        min_chars = 2,
+        max_results = 2000,
+      },
+      window = {
+        position = "float",    -- "float" | "split"
+        width = 0.8,           -- fraction of the screen (0..1)
+        height = 0.8,
+        split_position = "right", -- "left" | "right" (split mode)
+      },
+      ripgrep = {
+        case_sensitive = false,
+        file_types = nil,      -- rg --type value, e.g. "lua"
+        exclude_patterns = {}, -- globs, e.g. { "**/node_modules/*" }
+        include_patterns = {}, -- globs, e.g. { "*.lua" }
+      },
+    })
+<
+Exclude/include patterns follow ripgrep glob syntax (`rg --glob`). A
+trailing `/*` is expanded to `/**` so `**/libs/*` matches everything under
+any `libs` directory. Configured patterns seed the UI filter bars, where
+they can be edited per-search (comma-separated).
+
+==============================================================================
+8. HIGHLIGHTS                                         *search-tree-highlights*
+
+All groups use `default = true` links, so colorschemes and users can
+override them:
+
+  SearchTreeTree         → Comment      tree characters
+  SearchTreeDirectory    → Directory    directory names
+  SearchTreeFile         → String       file names
+  SearchTreeMatch        → Normal       match text
+  SearchTreeRainbow1..6  → Statement, Type, String, Function,
+                           Identifier, Special (rainbow_tree mode)
+
+==============================================================================
+9. API                                                       *search-tree-api*
+
+require("search-tree").setup({opts})                     *search-tree.setup()*
+    Merge {opts} onto fresh defaults and validate. Safe to call repeatedly.
+
+require("search-tree").search({term})                   *search-tree.search()*
+    Open the UI. With {term}, search immediately.
+
+require("search-tree").config                             *search-tree.config*
+    Read-only view of the active configuration.
+
+require("search-tree.search").search_async({term}, {opts}, {cb})
+    Run rg once; {cb} receives (results, err). Errors are typed tables
+    {kind, message, details} with kinds: "ripgrep_missing",
+    "ripgrep_failed", "job_start_failed", "invalid_args".
+
+require("search-tree.search").search_live({term}, {opts}, {handlers})
+    Streaming search. {handlers} is {on_batch = fn(matches), on_done =
+    fn(err, total)}. Returns a handle with cancel() and is_active().
+    After cancel() no callbacks fire and the rg process is killed.
+
+==============================================================================
+10. HEALTH                                                *search-tree-health*
+
+Run `:checkhealth search-tree` to verify the Neovim version, ripgrep
+availability, optional dependencies, and the active configuration.
+
+vim:tw=78:ts=8:noet:ft=help:norl:
