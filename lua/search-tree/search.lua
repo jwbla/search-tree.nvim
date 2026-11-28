@@ -46,9 +46,18 @@ end
 ---Build the argv to invoke for a given search.
 ---@param term string
 ---@param opts search-tree.RipgrepConfig
+---@param stream? boolean  Line-buffer rg's stdout so matches arrive as found.
 ---@return string[]
-local function build_cmd(term, opts)
+local function build_cmd(term, opts, stream)
   local cmd = { "rg", "--vimgrep", "--no-heading" }
+
+  if stream then
+    -- rg block-buffers stdout when it's a pipe (always, here), so on a big
+    -- repo with sparse hits nothing shows until ~8KB accumulates or rg
+    -- exits. Line buffering costs some throughput on dense searches, but
+    -- the live path caps and kills rg early anyway.
+    table.insert(cmd, "--line-buffered")
+  end
 
   if not opts.case_sensitive then
     table.insert(cmd, "--ignore-case")
@@ -289,7 +298,7 @@ function M.search_live(term, opts, handlers)
 
   opts = opts or {}
   local cwd = opts.cwd or vim.fn.getcwd()
-  local cmd_parts = build_cmd(term, opts)
+  local cmd_parts = build_cmd(term, opts, true)
 
   log.debug("rg (live) " .. table.concat(cmd_parts, " ", 2))
 

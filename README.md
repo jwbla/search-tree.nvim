@@ -6,6 +6,7 @@ A Neovim plugin that displays search results in a tree view, similar to VSCode's
 
 - 🌳 **Tree View**: Hierarchical display of search results grouped by directory
 - ⚡ **Live Search**: Results stream in as you type, debounced and capped — no stray processes, no UI stutter
+- ⏳ **Search status**: A spinner and running match count in the results title while ripgrep is still working, so big repos never look frozen
 - 👁 **Preview Pane**: Syntax-highlighted file preview that follows your cursor, centered on the match
 - 📊 **Match Counts**: Total matches per directory and file
 - 🔍 **Ripgrep Integration**: Uses ripgrep directly (no Telescope dependency)

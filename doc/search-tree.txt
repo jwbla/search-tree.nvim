@@ -88,7 +88,10 @@ results into the tree as ripgrep finds them. Implementation guarantees:
 - Starting a new search always kills the previous ripgrep process first;
   closing the UI kills any in-flight process. No stray rg processes.
 - Matches are delivered in coalesced batches (at most one UI update per
-  ~80ms), never one event per match.
+  ~80ms), never one event per match. ripgrep runs with `--line-buffered`
+  so matches reach the tree as they are found, not when rg exits.
+- While ripgrep runs, the results title shows a spinner and the count so
+  far (` ⠋ Searching (N) `); it becomes ` Results (N) ` on completion.
 - Results are capped at `live.max_results` (default 2000); when the cap is
   hit the process is stopped early and the title shows `(N+, capped)`.
 - Queries shorter than `live.min_chars` (default 2) don't search.

@@ -37,6 +37,13 @@ it("build_cmd protects terms that look like flags", function()
   ok(joined:find("%-e %-%-help"), "expected '-e --help' in: " .. joined)
 end)
 
+it("build_cmd line-buffers rg output only for streaming searches", function()
+  local live = search._build_cmd("term", {}, true)
+  ok(vim.tbl_contains(live, "--line-buffered"), "missing --line-buffered in: " .. table.concat(live, " "))
+  local batch = search._build_cmd("term", {})
+  ok(not vim.tbl_contains(batch, "--line-buffered"), "batch search should not line-buffer")
+end)
+
 it("build_cmd converts trailing /* globs and honors options", function()
   local cmd = search._build_cmd("term", {
     case_sensitive = true,

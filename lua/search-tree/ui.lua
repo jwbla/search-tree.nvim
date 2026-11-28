@@ -36,6 +36,10 @@ local state = {
   live_handle = nil,
   debounce_timer = nil,
   last_search_key = nil,
+  -- "searching" indicator: spinner in the results title while rg runs
+  searching = false,
+  spinner_timer = nil,
+  spinner_frame = 1,
 }
 
 local preview_ns = vim.api.nvim_create_namespace("search_tree_preview")
@@ -113,11 +117,77 @@ local function stop_debounce()
   end
 end
 
+local function set_results_title(title)
+  if state.win and vim.api.nvim_win_is_valid(state.win) then
+    pcall(vim.api.nvim_win_set_config, state.win, { title = title, title_pos = "center" })
+  end
+end
+
+------------------------------------------------------------------------
+-- Searching indicator
+------------------------------------------------------------------------
+-- While ripgrep runs, the results title shows a spinner and the streamed
+-- count so far. On a big repo rg can run for seconds before (or without)
+-- producing a match, and without this the UI looks frozen.
+local SPINNER_FRAMES = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+local SPINNER_MS = 100
+
+---Title for the results window given the current match count.
+---@param count integer
+---@return string
+local function results_title(count)
+  if state.searching then
+    local frame = SPINNER_FRAMES[state.spinner_frame] or SPINNER_FRAMES[1]
+    return string.format(" %s Searching (%d) ", frame, count)
+  end
+  if state.truncated then
+    return string.format(" Results (%d+, capped) ", count)
+  end
+  return string.format(" Results (%d) ", count)
+end
+
+local function stop_spinner()
+  state.searching = false
+  local t = state.spinner_timer
+  state.spinner_timer = nil
+  if t then
+    t:stop()
+    if not t:is_closing() then
+      t:close()
+    end
+  end
+end
+
+local function start_spinner()
+  stop_spinner()
+  state.searching = true
+  state.spinner_frame = 1
+  set_results_title(results_title(#state.results))
+
+  local timer = uv.new_timer()
+  if not timer then
+    return
+  end
+  state.spinner_timer = timer
+  timer:start(
+    SPINNER_MS,
+    SPINNER_MS,
+    vim.schedule_wrap(function()
+      if state.spinner_timer ~= timer then
+        return
+      end
+      state.spinner_frame = state.spinner_frame % #SPINNER_FRAMES + 1
+      set_results_title(results_title(#state.results))
+    end)
+  )
+end
+
 -- Kill any in-flight ripgrep and invalidate its queued callbacks. This is
 -- the single choke point that guarantees no stray rg processes: it runs
 -- before every new search and on close.
 local function cancel_search()
   stop_debounce()
+  stop_spinner()
   if state.live_handle then
     state.live_handle.cancel()
     state.live_handle = nil
@@ -367,12 +437,6 @@ local function set_results_message(msg)
   else
     -- Split mode before the results window exists: don't swallow the message
     log.info(msg)
-  end
-end
-
-local function set_results_title(title)
-  if state.win and vim.api.nvim_win_is_valid(state.win) then
-    pcall(vim.api.nvim_win_set_config, state.win, { title = title, title_pos = "center" })
   end
 end
 
@@ -788,16 +852,24 @@ execute_search = function(query, view)
   state.results = {}
   state.truncated = false
 
+  local buf_ok = state.buf and vim.api.nvim_buf_is_valid(state.buf)
   if view.focus then
     -- Explicit search (<CR>/refresh): clear stale results immediately.
     -- Live keystrokes keep the previous tree until fresh results land,
     -- which avoids a blank-flicker on every character.
-    if state.buf and vim.api.nvim_buf_is_valid(state.buf) then
+    if buf_ok then
       set_results_message("Searching for: " .. query .. "…")
       state.tree_data = nil
     end
     focus_results()
+  elseif buf_ok and state.tree_data == nil then
+    -- Live search with no tree on screen yet ("Type to search" hint):
+    -- say we're working rather than leaving the hint up.
+    set_results_message("Searching for: " .. query .. "…")
   end
+
+  -- Spinner + streamed count in the title until on_done/cap/cancel.
+  start_spinner()
 
   local function rebuild_and_render()
     local tree_mod = require("search-tree.tree")
@@ -827,6 +899,7 @@ execute_search = function(query, view)
         return
       end
       state.live_handle = nil
+      stop_spinner()
       if err then
         if state.buf and vim.api.nvim_buf_is_valid(state.buf) then
           set_results_message("Search error: " .. errors.format(err))
@@ -834,6 +907,7 @@ execute_search = function(query, view)
           log.error("Search failed: " .. errors.format(err))
         end
         state.tree_data = nil
+        set_results_title(" Results ")
         return
       end
       if #state.results == 0 then
@@ -983,13 +1057,8 @@ function M.show_tree(tree_data, search_term, config, view)
   end
 
   if position == "float" then
-    -- Update results title with count
-    local total = tree_data.count or 0
-    if state.truncated then
-      set_results_title(string.format(" Results (%d+, capped) ", total))
-    else
-      set_results_title(string.format(" Results (%d) ", total))
-    end
+    -- Update results title with count (spinner variant while rg still runs)
+    set_results_title(results_title(tree_data.count or 0))
 
     if prefill then
       -- Pre-fill input with search term
